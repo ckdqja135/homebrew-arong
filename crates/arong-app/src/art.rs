@@ -437,22 +437,6 @@ pub fn accessory_art(id: &str) -> Option<Accessory> {
             &[('w', W), ('g', G)],
             3,
         ),
-        "santa" => hat(
-            &[
-                "...........ww...",
-                "..........wwww..",
-                ".........rrww...",
-                ".......rrrrr....",
-                ".....rrrrrrrr...",
-                "....rrRrrrrrrr..",
-                "...rrRrrrrrrrr..",
-                "..rrrrrrrrrrrr..",
-                "wwwwwwwwwwwwwwww",
-                "wgwwgwwgwwgwwgww",
-            ],
-            &[('w', W), ('g', G), ('r', R), ('R', RL)],
-            5,
-        ),
         "chick" => hat(
             &[
                 "...yyyy...",
@@ -919,6 +903,8 @@ pub fn wear_color(id: &str) -> Option<Rgba> {
         "yellow_puffer" => [248, 206, 70, 255],
         "red_puffer" => [226, 76, 70, 255],
         "purple_puffer" => [164, 124, 226, 255],
+        "santa_coat" => [200, 30, 40, 255],
+        "bear_fleece" => [222, 196, 160, 255],
         "yellow_boots" => [246, 200, 52, 255],
         "blue_boots" => [70, 124, 214, 255],
         "pink_boots" => [244, 120, 168, 255],
@@ -1473,8 +1459,13 @@ mod tests {
     fn every_catalog_item_has_art() {
         for def in arong_core::ITEMS.iter() {
             match def.slot {
+                // 그려서 받은 모자는 단계마다 그림이 있고, 나머지는 코드로 그린 그림이 있다.
                 Slot::Hat | Slot::Glasses | Slot::Neck => {
-                    assert!(accessory_art(def.id).expect(def.id).art.cg_image().is_some());
+                    for stage in [Stage::Baby, Stage::Growing, Stage::Adult] {
+                        let drawn = crate::sprites::drawn_hat(def.id, stage, crate::sprites::View::Quarter).map(|hat| hat.art);
+                        let art = drawn.or_else(|| accessory_art(def.id).map(|acc| acc.art)).expect(def.id);
+                        assert!(art.cg_image().is_some(), "{} {stage:?}", def.id);
+                    }
                 }
                 Slot::Clothes | Slot::Shoes => assert!(wear_color(def.id).is_some(), "{}", def.id),
             }

@@ -53,7 +53,7 @@ const fn def(id: &'static str, name: &'static str, price: i64, slot: Slot) -> It
     ItemDef { id, name, price, slot }
 }
 
-pub const ITEMS: [ItemDef; 102] = [
+pub const ITEMS: [ItemDef; 104] = [
     def("party", "파티 고깔", 60, Slot::Hat),
     def("beanie", "빨간 비니", 150, Slot::Hat),
     def("straw", "밀짚모자", 200, Slot::Hat),
@@ -137,6 +137,8 @@ pub const ITEMS: [ItemDef; 102] = [
     def("yellow_puffer", "노랑 곰 패딩", 750, Slot::Clothes),
     def("red_puffer", "빨강 곰 패딩", 750, Slot::Clothes),
     def("purple_puffer", "보라 곰 패딩", 750, Slot::Clothes),
+    def("santa_coat", "산타 코트", 800, Slot::Clothes),
+    def("bear_fleece", "곰돌이 보아 집업", 800, Slot::Clothes),
     def("red_boots", "빨간 장화", 180, Slot::Shoes),
     def("yellow_boots", "노란 장화", 180, Slot::Shoes),
     def("blue_boots", "파란 장화", 180, Slot::Shoes),

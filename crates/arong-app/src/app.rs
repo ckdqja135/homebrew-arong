@@ -183,6 +183,37 @@ enum Act {
 }
 
 /// 먹는 동안 보여 주는 소품의 한 순간. 프레임마다 하나씩 따라간다.
+/// 장식 한 장을 그리는 방법: 그림, 스프라이트 px로 본 크기, 머리 꼭대기 중심에서 본 자리(그림 가로 중심 dx, 그림 위쪽 dy).
+#[derive(Clone)]
+struct AccLook {
+    image: Retained<objc2_core_graphics::CGImage>,
+    w: f64,
+    h: f64,
+    at: (f64, f64),
+    /// 정수배가 아니게 키워 그리는 그림(옆모습 걷기의 그려서 받은 모자)은 부드럽게 확대한다.
+    smooth: bool,
+}
+
+/// 이 단계에서 장식을 시점별로 어떻게 그릴지. 그려서 받은 모자가 있으면 그것을, 없으면 코드로 그린 장식을 쓴다.
+fn accessory_looks(id: &str, stage: Stage) -> Option<[AccLook; 3]> {
+    let drawn = |view: View| {
+        let hat = crate::sprites::drawn_hat(id, stage, view)?;
+        let (w, h) = (hat.art.w as f64 * hat.scale, hat.art.h as f64 * hat.scale);
+        let at = (hat.offset.0 as f64 * hat.scale, hat.offset.1 as f64 * hat.scale);
+        Some(AccLook { image: hat.art.cg_image()?, w, h, at, smooth: hat.scale != 1.0 })
+    };
+    if let Some(quarter) = drawn(View::Quarter) {
+        // 받지 않은 시점은 3/4 정면 그림으로 대신한다.
+        let (side, front) = (drawn(View::Side).unwrap_or_else(|| quarter.clone()), drawn(View::Front).unwrap_or_else(|| quarter.clone()));
+        return Some([quarter, side, front]);
+    }
+    let acc = crate::art::accessory_art(id)?;
+    let image = acc.art.cg_image()?;
+    let stage = crate::art::stage_index(stage);
+    let look = |o: (i32, i32)| AccLook { image: image.clone(), w: acc.art.w as f64, h: acc.art.h as f64, at: (o.0 as f64, o.1 as f64), smooth: false };
+    Some([look(acc.offset[stage]), look(acc.side_offset[stage]), look(acc.front_offset[stage])])
+}
+
 #[derive(Clone, Copy)]
 struct Prop {
     /// 무엇을 먹는지: `None`은 밥그릇, `Some(i)`는 `SNACKS[i]`.
@@ -281,6 +312,10 @@ struct TileSpec {
 
 /// 상점 타일에 보여 줄 아이템 그림. 옷은 지금 단계의 아롱이가 입은 모습을, 신발은 색 견본을 보여 준다.
 fn item_icon(id: &str, stage: arong_core::Stage) -> TileIcon {
+    if let Some(hat) = crate::sprites::drawn_hat(id, stage, View::Quarter) {
+        let fit = (84.0 / hat.art.w as f64).min(40.0 / hat.art.h as f64);
+        return art_icon(Some(hat.art), fit);
+    }
     if let Some(acc) = crate::art::accessory_art(id) {
         return art_icon(Some(acc.art), 2.0);
     }
@@ -392,8 +427,8 @@ pub struct Ivars {
     bubble_timer: RefCell<Option<Retained<NSTimer>>>,
     /// 얹는 장식 레이어. 아래부터 목 장식, 안경, 모자 순서로 겹친다.
     acc_layers: OnceCell<[Retained<CALayer>; 3]>,
-    /// 착용 중인 장식의 (너비, 높이, 시점별 머리 기준 위치[3/4, 옆, 정면]) px.
-    acc_shapes: Cell<[Option<(f64, f64, [(f64, f64); 3])>; 3]>,
+    /// 착용 중인 장식을 시점별([3/4 정면, 옆모습, 정면])로 어떻게 그릴지.
+    acc_looks: RefCell<[Option<[AccLook; 3]>; 3]>,
     house: RefCell<Option<Retained<NSPanel>>>,
     /// 방석·집을 화면에서 치워 두었는지.
     house_hidden: Cell<bool>,
@@ -915,7 +950,10 @@ define_class!(
                     (Motion::Pant, Some(3), true, treat(6, 2, true)),
                     (Motion::Pant, Some(4), false, treat(8, 1, true)),
                 ];
-                for (i, (motion, frame, left, prop)) in shots.into_iter().enumerate() {
+                // 걷기·정면 보기·헥헥은 전 프레임도 찍는다(모자가 눈을 가리지 않는지 볼 때 쓴다).
+                let count = |m: Motion| iv.atlas.borrow().as_ref().map_or(0, |a| a.len(m));
+                let every: Vec<_> = [Motion::Walk, Motion::Look, Motion::Pant].into_iter().flat_map(|m| (0..count(m)).map(move |i| (m, Some(i), true, None))).collect();
+                for (i, (motion, frame, left, prop)) in shots.into_iter().chain(every).enumerate() {
                     let frame = frame.unwrap_or_else(|| iv.atlas.borrow().as_ref().map_or(0, |a| a.hold(motion)));
                     iv.prop.set(prop);
                     iv.motion.set(motion);
@@ -1047,6 +1085,11 @@ define_class!(
                 eprintln!("snack: coins {coins} -> {}, mood {mood:.0} -> {:.0}, steps {} props {}", iv.pet.borrow().coins, iv.pet.borrow().mood, iv.script.borrow().len(), iv.props.borrow().len());
                 let _: () = unsafe { msg_send![self, feed: std::ptr::null::<AnyObject>()] };
                 eprintln!("feed: steps {} props {}", iv.script.borrow().len(), iv.props.borrow().len());
+                // 왼손·오른손은 서로 반대쪽을 보고 발을 내민다.
+                for left in [true, false, true] {
+                    self.perform(Act::Paw(left));
+                    eprintln!("paw: left {left} -> facing_left {}", iv.facing_left.get());
+                }
                 self.rest();
             }
             eprintln!("snapshot done");
@@ -1877,7 +1920,7 @@ impl Controller {
             bubble: RefCell::new(None),
             bubble_timer: RefCell::new(None),
             acc_layers: OnceCell::new(),
-            acc_shapes: Cell::new([None; 3]),
+            acc_looks: RefCell::new([None, None, None]),
             house: RefCell::new(None),
             house_hidden: Cell::new(house_hidden),
             house_drag: Cell::new(None),
@@ -2278,16 +2321,18 @@ impl Controller {
         if let Some(layers) = iv.acc_layers.get() {
             // 프레임마다 계산해 둔 머리 꼭대기를 기준으로 장식을 얹는다.
             let (ax, ay) = frame.head;
-            for (layer, shape) in layers.iter().zip(iv.acc_shapes.get()) {
+            let view = match frame.view {
+                View::Quarter => 0,
+                View::Side => 1,
+                View::Front => 2,
+            };
+            for (layer, looks) in layers.iter().zip(iv.acc_looks.borrow().iter()) {
                 // 구르는 동안처럼 머리 위치를 알 수 없는 프레임에서는 장식을 잠깐 숨긴다.
                 layer.setHidden(!frame.wearable);
-                layer.setMagnificationFilter(unsafe { if small { objc2_quartz_core::kCAFilterLinear } else { objc2_quartz_core::kCAFilterNearest } });
-                if let Some((w, h, offsets)) = shape {
-                    let (dx, dy) = offsets[match frame.view {
-                        View::Quarter => 0,
-                        View::Side => 1,
-                        View::Front => 2,
-                    }];
+                if let Some(AccLook { image, w, h, at: (dx, dy), smooth }) = looks.as_ref().map(|looks| &looks[view]) {
+                    // SAFETY: CGImage는 CALayer.contents로 쓸 수 있는 CF 객체이고, 레이어가 retain한다.
+                    unsafe { layer.setContents(Some(&*(Retained::as_ptr(image) as *const AnyObject))) };
+                    layer.setMagnificationFilter(unsafe { if small || *smooth { objc2_quartz_core::kCAFilterLinear } else { objc2_quartz_core::kCAFilterNearest } });
                     layer.setFrame(CGRect::new(
                         CGPoint::new((ax + dx - w / 2.0) * k, (cell - (ay + dy + h)) * k),
                         CGSize::new(w * k, h * k),
@@ -2370,7 +2415,12 @@ impl Controller {
             let up = |m: Motion| (a.hold(m)..a.len(m)).map(move |i| (m, i));
             let pause = |m: Motion, ticks: usize| std::iter::repeat_n((m, a.hold(m)), ticks);
             match act {
-                Act::Paw(left) => list.extend(all(if left { Motion::PawLeft } else { Motion::PawRight })),
+                Act::Paw(left) => {
+                    // 두 시트는 같은 그림이다(화면 왼쪽에 보이는 앞발을 든다). 어느 발을 줄지는 몸을 돌려서 구분한다:
+                    // 왼손은 왼쪽을 보고 화면 왼쪽으로, 오른손은 오른쪽을 보고 화면 오른쪽으로 내민다.
+                    iv.facing_left.set(left);
+                    list.extend(all(if left { Motion::PawLeft } else { Motion::PawRight }));
+                }
                 Act::Sit | Act::SitUp => {
                     let m = if matches!(act, Act::SitUp) { Motion::SitUp } else { sit };
                     list.extend(down(m));
@@ -3918,30 +3968,22 @@ impl Controller {
         self.show_frame();
     }
 
-    /// 모자·안경·목 장식 레이어의 그림과 위치 정보를 현재 착용 상태·성장 단계에 맞춘다.
+    /// 모자·안경·목 장식을 현재 착용 상태·성장 단계에 맞춘다. 그림과 자리는 `show_frame`이 프레임의 시점에 맞춰 넣는다.
     fn refresh_accessories(&self) {
         let iv = self.ivars();
         let Some(layers) = iv.acc_layers.get() else { return };
-        let stage = crate::art::stage_index(self.look_stage());
-        let worn = ACC_SLOTS.map(|slot| self.shown(slot));
-        let mut shapes = [None; 3];
+        let stage = self.look_stage();
+        let looks = ACC_SLOTS.map(|slot| self.shown(slot).and_then(|id| accessory_looks(&id, stage)));
         CATransaction::begin();
         CATransaction::setDisableActions(true);
-        for (i, layer) in layers.iter().enumerate() {
-            let acc = worn[i].as_deref().and_then(crate::art::accessory_art);
-            match acc.as_ref().and_then(|a| a.art.cg_image().map(|image| (a, image))) {
-                Some((a, image)) => {
-                    // SAFETY: CGImage는 CALayer.contents로 쓸 수 있는 CF 객체이고, 레이어가 retain한다.
-                    unsafe { layer.setContents(Some(&*(Retained::as_ptr(&image) as *const AnyObject))) };
-                    let at = |o: (i32, i32)| (o.0 as f64, o.1 as f64);
-                    shapes[i] = Some((a.art.w as f64, a.art.h as f64, [at(a.offset[stage]), at(a.side_offset[stage]), at(a.front_offset[stage])]));
-                }
-                // 벗으면 레이어 내용을 비운다.
-                None => unsafe { layer.setContents(None) },
+        for (layer, looks) in layers.iter().zip(&looks) {
+            // 벗으면 레이어 내용을 비운다.
+            if looks.is_none() {
+                unsafe { layer.setContents(None) };
             }
         }
         CATransaction::commit();
-        iv.acc_shapes.set(shapes);
+        iv.acc_looks.replace(looks);
     }
 
     // ---- 집 ----

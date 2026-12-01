@@ -81,7 +81,7 @@ macro_rules! outfit {
 /// 옷 입은 그림: (옷 id, 단계 번호, `MOTIONS` 순서의 시트). 옷만 있는 레이어가 아니라 옷을 입은 아롱이 전체 그림이라,
 /// 입으면 몸 그림을 통째로 바꿔 쓴다. 기본 그림과 프레임 수·위치·윤곽이 같다(scripts/build_outfit.py가 확인한다).
 /// 여기 없는 단계는 기본 그림을 그대로 쓴다.
-static OUTFITS: [(&str, usize, [&[u8]; 9]); 27] = [
+static OUTFITS: [(&str, usize, [&[u8]; 9]); 33] = [
     outfit!("blue_knit", 0, "baby"),
     outfit!("blue_knit", 1, "growing"),
     outfit!("blue_knit", 2, "adult"),
@@ -109,7 +109,77 @@ static OUTFITS: [(&str, usize, [&[u8]; 9]); 27] = [
     outfit!("sky_puffer", 0, "baby"),
     outfit!("sky_puffer", 1, "growing"),
     outfit!("sky_puffer", 2, "adult"),
+    outfit!("santa_coat", 0, "baby"),
+    outfit!("santa_coat", 1, "growing"),
+    outfit!("santa_coat", 2, "adult"),
+    outfit!("bear_fleece", 0, "baby"),
+    outfit!("bear_fleece", 1, "growing"),
+    outfit!("bear_fleece", 2, "adult"),
 ];
+
+macro_rules! hat {
+    ($id:literal, $stage:literal, $view:literal) => {
+        Some(include_bytes!(concat!("../../../assets/hats/", $id, "/", $stage, "_hat_", $view, ".png")).as_slice())
+    };
+}
+
+/// 그려서 받은 모자: (모자 id, 단계 번호, [3/4 정면, 옆모습, 정면] 그림). 그림은 가로 128 × 세로 150으로, 위 `HAT_ROOM`px는
+/// 칸 위로 올라가는 여유이고 아래 128px가 그 단계의 기준 그림 첫 칸에 씌운 자리다(3/4 정면은 `paw_left`, 옆모습은 `walk`, 정면은 `look`).
+/// 성견은 걷기도 3/4 정면 그림이라 옆모습 모자가 없다. 여기 없는 모자는 코드로 그린 것(`art::accessory_art`)을 쓴다.
+static HATS: [(&str, usize, [Option<&[u8]>; 3]); 3] = [
+    ("santa", 0, [hat!("santa", "baby", "quarter"), hat!("santa", "baby", "side"), hat!("santa", "baby", "front")]),
+    ("santa", 1, [hat!("santa", "growing", "quarter"), hat!("santa", "growing", "side"), hat!("santa", "growing", "front")]),
+    ("santa", 2, [hat!("santa", "adult", "quarter"), None, hat!("santa", "adult", "front")]),
+];
+
+const HAT_ROOM: usize = 22;
+
+/// 그려서 받은 모자 한 장.
+pub struct DrawnHat {
+    /// 모자가 있는 부분만 잘라 낸 그림.
+    pub art: Art,
+    /// 머리 꼭대기 중심에서 본 자리(그림 px): 그림 가로 중심 dx, 그림 위쪽 dy.
+    pub offset: (i32, i32),
+    /// 화면에 놓을 때의 배율. 옆모습 걷기 그림은 몸을 키워 그리므로 모자도 같은 비율로 키운다.
+    pub scale: f64,
+}
+
+/// 이 단계·시점에 쓸 그려서 받은 모자. 모자가 있는 부분만 잘라 내고, 기준 그림의 머리 꼭대기에서 본 자리를 구한다.
+/// 프레임마다 머리 꼭대기를 구하는 것과 같은 방법(`art::head_anchor`)을 쓰므로, 기준 그림에서는 받은 그림과 똑같은 자리에 놓인다.
+pub fn drawn_hat(id: &str, stage: Stage, view: View) -> Option<DrawnHat> {
+    let index = art::stage_index(stage);
+    let (.., views) = HATS.iter().find(|(hat, s, _)| *hat == id && *s == index)?;
+    let (bytes, motion) = match view {
+        View::Quarter => (views[0]?, Motion::PawLeft),
+        View::Side => (views[1]?, Motion::Walk),
+        View::Front => (views[2]?, Motion::Look),
+    };
+    let decode = |bytes: &[u8]| -> Option<Art> {
+        let rep = NSBitmapImageRep::imageRepWithData(&NSData::with_bytes(bytes))?;
+        Art::from_rep(&rep)
+    };
+    let canvas = decode(bytes)?;
+    if canvas.w != CELL || canvas.h != CELL + HAT_ROOM {
+        return None;
+    }
+    let (x, y, w, h) = canvas.opaque_bounds(0, 0, canvas.w, canvas.h)?;
+    // 가로 중심이 반 픽셀에 걸리지 않게 너비를 짝수로 맞춘다.
+    let w = w + w % 2;
+    let mut hat = Art::new(w, h);
+    for row in 0..h {
+        for col in 0..w {
+            hat.set(col as i32, row as i32, canvas.get((x + col) as i32, (y + row) as i32));
+        }
+    }
+    let side = view == View::Side;
+    let base = decode(SHEETS[index][motion as usize])?;
+    let (ax, ay) = art::head_anchor(&base, 0, 0, CELL, side);
+    Some(DrawnHat {
+        art: hat,
+        offset: ((x + w / 2) as i32 - ax, y as i32 - HAT_ROOM as i32 - ay),
+        scale: if side { WALK_SCALE[index] } else { 1.0 },
+    })
+}
 
 /// 색만 다른 옷: (옷 id, 그림을 빌려 쓰는 옷 id, 옷 색으로 볼 색상 폭(도), 가장 밝은 밝기, 가장 낮은 채도).
 /// 그림을 따로 두지 않고, 읽을 때 옷 색만 `art::wear_color`로 바꾼다.
@@ -364,6 +434,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn drawn_hats_sit_where_they_were_drawn_on_the_reference_frames() {
+        // 앱은 프레임의 머리 꼭대기에 offset을 더해 모자를 놓는다. 기준 그림 첫 칸에서는 받은 그림의 자리와 같아야 한다.
+        let hat = drawn_hat("santa", Stage::Adult, View::Quarter).expect("drawn hat");
+        let atlas = Atlas::load(Stage::Adult, None, None).expect("atlas");
+        let (ax, ay) = atlas.frame(Motion::PawLeft, 0).head;
+        assert_eq!((ax + hat.offset.0 as f64 - hat.art.w as f64 / 2.0, ay + hat.offset.1 as f64), (18.0, -1.0));
+        // 받은 그림은 모두 읽히고, 시점마다 그 시점의 프레임에 쓰인다.
+        for (id, stage, views) in HATS {
+            let stage = [Stage::Baby, Stage::Growing, Stage::Adult][stage];
+            let atlas = Atlas::load(stage, None, None).expect("atlas");
+            for (view, motion, bytes) in [(View::Quarter, Motion::PawLeft, views[0]), (View::Side, Motion::Walk, views[1]), (View::Front, Motion::Look, views[2])] {
+                let hat = drawn_hat(id, stage, view);
+                assert_eq!(hat.is_some(), bytes.is_some(), "{id} {stage:?} {view:?}");
+                let Some(hat) = hat else { continue };
+                assert_eq!(atlas.frame(motion, 0).view, view, "{id} {stage:?} {view:?}");
+                assert!(hat.art.w > 20 && hat.art.w < CELL && hat.art.h > 15 && hat.art.h < CELL, "{id} {stage:?} {view:?} {}x{}", hat.art.w, hat.art.h);
+                // 모자 아랫선은 머리 꼭대기보다 아래(머리에 걸쳐 있다), 윗선은 칸 위 여유 안에 있다.
+                let top = atlas.frame(motion, 0).head.1 + hat.offset.1 as f64 * hat.scale;
+                assert!(top >= -(HAT_ROOM as f64) && top + hat.art.h as f64 * hat.scale > atlas.frame(motion, 0).head.1, "{id} {stage:?} {view:?} {top}");
+            }
+        }
+        // 성견은 걷기도 3/4 정면이라 옆모습 그림이 없고, 그림을 받지 않은 모자는 코드로 그린 것을 쓴다.
+        assert!(drawn_hat("santa", Stage::Adult, View::Side).is_none() && drawn_hat("beanie", Stage::Adult, View::Quarter).is_none());
+    }
+
+    /// 후드를 쓴 채로 그려진 옷(귀까지 덮는다).
+    const HOODED: [&str; 1] = ["bear_fleece"];
+
+    #[test]
     fn outfit_frames_sit_exactly_where_the_bare_frames_do() {
         for (id, stage, _) in OUTFITS {
             let stage = [Stage::Baby, Stage::Growing, Stage::Adult][stage];
@@ -377,8 +476,10 @@ mod tests {
                     assert_eq!(a.head, b.head, "{id} {motion:?} {index}");
                     let (ra, rb) = (a.rect, b.rect);
                     let near = |x: f64, y: f64| (x - y).abs() <= 3.0;
-                    assert!(near(ra.0, rb.0) && near(ra.1, rb.1) && near(ra.2, rb.2) && near(ra.3, rb.3), "{id} {motion:?} {index} {ra:?} {rb:?}");
-                    assert!(near(ra.1 + ra.3, rb.1 + rb.3));
+                    // 후드가 뾰족한 귀를 덮는 옷은 머리 윗선이 다르므로 윗선은 보지 않는다(발이 닿는 아랫선과 좌우는 같다).
+                    let top = HOODED.contains(&id) || near(ra.1, rb.1);
+                    assert!(near(ra.0, rb.0) && near(ra.2, rb.2) && top, "{id} {motion:?} {index} {ra:?} {rb:?}");
+                    assert!(near(ra.1 + ra.3, rb.1 + rb.3), "{id} {motion:?} {index} {ra:?} {rb:?}");
                 }
             }
         }
@@ -387,6 +488,9 @@ mod tests {
             let thumb = outfit_thumb("pink_hanbok", stage).expect("thumb");
             assert!(thumb.w > 20 && thumb.w < CELL && thumb.h > 15 && thumb.h < CELL, "{stage:?} {}x{}", thumb.w, thumb.h);
         }
+        // 후드까지 있는 옷도 옷이 있는 부분만 담는다(투명한 바탕까지 달라 보여 칸 전체가 잡히면 안 된다).
+        let hooded = outfit_thumb("bear_fleece", Stage::Adult).expect("thumb");
+        assert!(hooded.w < CELL && hooded.h < CELL, "{}x{}", hooded.w, hooded.h);
         assert!(outfit_thumb("red_wear", Stage::Adult).is_none());
         assert!(has_outfit("blue_knit") && has_outfit("pink_knit") && has_outfit("mint_hoodie") && !has_outfit("red_wear"));
         // 색만 다른 옷도 같은 자리에 놓인다.
