@@ -1,6 +1,6 @@
 cask "arong" do
-  version "0.3.4"
-  sha256 "6d37846f0d17a5425a2ff61175c78bd93d6197f829176500d32ba9afefb92268"
+  version "0.3.5"
+  sha256 "25640a1935ce20e7ec189cce7ac98bb1dbe079683ded6b2b223435fb29de1013"
 
   url "https://github.com/ckdqja135/homebrew-arong/releases/download/v#{version}/Arong-#{version}-arm64.zip"
   name "Arong"
